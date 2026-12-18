@@ -1,0 +1,27 @@
+@import "tailwindcss";
+
+@theme {
+  --font-serif: "Instrument Serif", Georgia, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+body {
+  background:
+    radial-gradient(1100px 560px at 50% -80px, rgba(254, 205, 211, 0.45), transparent 65%),
+    radial-gradient(900px 500px at 85% 120px, rgba(186, 230, 253, 0.45), transparent 60%),
+    linear-gradient(180deg, #fffaf6 0%, #f8f5f0 100%);
+  background-attachment: fixed;
+}
+
+@keyframes spinSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin-slow {
+  animation: spinSlow 4s linear infinite;
+}
