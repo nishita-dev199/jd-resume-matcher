@@ -7,7 +7,6 @@ import {
   upsertMatchedJobs,
 } from "@/lib/db";
 import { scoreJobWithOptionalLLM } from "@/lib/matcher";
-import { executeAutoApply } from "@/lib/apply-engine";
 import type { JobPosting } from "@/lib/types";
 
 export async function POST(req: Request) {
@@ -79,18 +78,7 @@ export async function POST(req: Request) {
 
     upsertMatchedJobs([{ job, match }]);
 
-    let application = getApplicationByJobId(job.id);
-    if (
-      match.eligible &&
-      (body.autoApplyIfEligible ?? settings.autoApplyEnabled)
-    ) {
-      application = await executeAutoApply({
-        profile,
-        job,
-        match,
-        settings,
-      });
-    }
+    const application = getApplicationByJobId(job.id);
 
     return NextResponse.json({
       job: { ...job, match, application },

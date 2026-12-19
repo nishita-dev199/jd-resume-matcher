@@ -1,16 +1,24 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import nodemailer from "nodemailer";
-import { chromium } from "playwright-core";
+import { chromium, type Page } from "playwright-core";
+import { getConfig } from "./config";
+import { createLogger } from "./logger";
 import type {
   AppSettings,
   ApplicationRecord,
+  BrowserChallengeType,
   CandidateProfile,
   EmailTone,
+  FieldFill,
   JobPosting,
   MatchResult,
 } from "./types";
 import { getApplicationByJobId, upsertApplication } from "./db";
+
+const ANTI_FABRICATION_GUARD =
+  "STRICT RULE: NEVER fabricate skills, years of experience, CTC, notice period, employers, or any fact not explicitly present in the candidate background below.";
 
 export async function draftApplicationMessage(params: {
   profile: CandidateProfile;
@@ -76,7 +84,8 @@ export async function draftApplicationMessage(params: {
     return { subject: fallbackSubject, body: fallbackBody };
   }
 
-  const prompt = `Write a short, high-signal cold application email (under 140 words) in a "${tone}" tone from ${profile.fullName} to the ${job.hiringRole} at ${job.company} for the "${job.title}" role.
+  const prompt = `${ANTI_FABRICATION_GUARD}
+Write a short, high-signal cold application email (under 140 words) in a "${tone}" tone from ${profile.fullName} to the ${job.hiringRole} at ${job.company} for the "${job.title}" role.
 Matched skills: ${matchedList}
 Candidate background: ${topExp}. ${profile.summary.slice(0, 400)}
 Return strict JSON: {"subject": "...", "body": "..."}`;
@@ -166,14 +175,50 @@ async function sendViaSmtp(params: {
   });
 }
 
+async function captureBrowserScreenshot(page: Page, jobId: string, label: string): Promise<string | null> {
+  try {
+    const { screenshotDir } = getConfig();
+    const safeJob = jobId.replace(/[^a-z0-9_-]/gi, "_").slice(0, 40);
+    const dir = path.join(screenshotDir, safeJob);
+    fs.mkdirSync(dir, { recursive: true });
+    const filePath = path.join(dir, `${Date.now()}_${label}.png`);
+    await page.screenshot({ path: filePath, fullPage: true });
+    return filePath;
+  } catch {
+    return null;
+  }
+}
+
+async function detectBrowserChallenge(page: Page): Promise<BrowserChallengeType> {
+  const captchaCount = await page
+    .locator('iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"], [class*="captcha" i]')
+    .count();
+  if (captchaCount > 0) return "captcha";
+
+  const otpCount = await page
+    .locator('input[autocomplete="one-time-code"], input[name*="otp" i], input[placeholder*="otp" i]')
+    .count();
+  if (otpCount > 0) return "otp";
+
+  const pwCount = await page.locator('input[type="password"]').count();
+  const bodyText = await page.locator("body").innerText().catch(() => "");
+  if (pwCount > 0 && /\b(sign in|log in|login to apply|create an account)\b/i.test(bodyText)) {
+    return "login_required";
+  }
+
+  return "none";
+}
+
 async function prefillAtsInBrowser(params: {
   profile: CandidateProfile;
   job: JobPosting;
   draftBody: string;
-}): Promise<{ status: "needs_review" | "applied" | "failed"; note: string }> {
+}): Promise<{ status: "needs_review" | "applied" | "failed"; note: string; fieldFills?: FieldFill[]; screenshots?: string[] }> {
   const { profile, job, draftBody } = params;
+  const log = createLogger("apply-engine:browser");
+  const cfg = getConfig();
   const chromePath =
-    process.env.CHROME_EXECUTABLE_PATH ||
+    cfg.chromeExecutablePath ||
     "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
 
   if (!fs.existsSync(chromePath)) {
@@ -184,72 +229,124 @@ async function prefillAtsInBrowser(params: {
   }
 
   let browser;
+  const screenshots: string[] = [];
+  const fieldFills: FieldFill[] = [];
   try {
     browser = await chromium.launch({
       executablePath: chromePath,
-      headless: false,
+      headless: cfg.playwrightHeadless,
     });
     const page = await browser.newPage();
     await page.goto(job.applyUrl, { waitUntil: "domcontentloaded", timeout: 25000 });
     await page.waitForTimeout(1500);
 
-    // Respect CAPTCHAs / anti-bot gates: never bypass them; pause for human completion.
-    const hasCaptcha = await page
-      .locator('iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"], [class*="captcha"]')
-      .count();
+    const loadedShot = await captureBrowserScreenshot(page, job.id, "01_loaded");
+    if (loadedShot) screenshots.push(loadedShot);
+    log.info("Opened ATS application page", { url: job.applyUrl }, loadedShot ?? undefined);
+
+    // Respect CAPTCHAs, OTPs, and login walls: never bypass them; pause for human completion.
+    const challenge = await detectBrowserChallenge(page);
+    if (challenge !== "none") {
+      const challengeShot = await captureBrowserScreenshot(page, job.id, `02_paused_${challenge}`);
+      if (challengeShot) screenshots.push(challengeShot);
+      log.warn(`Paused for human: ${challenge} detected`, { url: job.applyUrl }, challengeShot ?? undefined);
+      return {
+        status: "needs_review",
+        note: `Paused: ${challenge} detected — complete it manually in Chrome. Assistant never bypasses challenges.`,
+        fieldFills,
+        screenshots,
+      };
+    }
 
     const parts = profile.fullName.trim().split(/\s+/);
     const firstName = parts[0] || "";
     const lastName = parts.slice(1).join(" ") || "";
 
-    const fillIfPresent = async (selectors: string[], value: string) => {
-      if (!value) return;
+    const fillIfPresent = async (fieldKey: string, label: string, selectors: string[], value: string, sourcePath: string) => {
       for (const sel of selectors) {
         const loc = page.locator(sel).first();
         if ((await loc.count()) > 0 && (await loc.isVisible().catch(() => false))) {
-          await loc.fill(value).catch(() => {});
+          if (value) {
+            await loc.fill(value).catch(() => {});
+            fieldFills.push({
+              fieldKey,
+              label,
+              selector: sel,
+              inputType: "text",
+              required: false,
+              status: "filled_from_profile",
+              value,
+              sourcePath,
+            });
+          } else {
+            fieldFills.push({
+              fieldKey,
+              label,
+              selector: sel,
+              inputType: "text",
+              required: true,
+              status: "flagged_unknown",
+              value: null,
+              sourcePath,
+              reason: `Missing in profile (${sourcePath}) — never guessed`,
+            });
+          }
           return;
         }
       }
     };
 
-    await fillIfPresent(['input[name*="first_name" i]', 'input[id*="first_name" i]', 'input[placeholder*="First name" i]'], firstName);
-    await fillIfPresent(['input[name*="last_name" i]', 'input[id*="last_name" i]', 'input[placeholder*="Last name" i]'], lastName);
-    await fillIfPresent(['input[name="name" i]', 'input[placeholder*="Full name" i]'], profile.fullName);
-    await fillIfPresent(['input[type="email"]', 'input[name*="email" i]'], profile.email);
-    await fillIfPresent(['input[type="tel"]', 'input[name*="phone" i]'], profile.phone);
-    await fillIfPresent(['input[name*="linkedin" i]', 'input[placeholder*="LinkedIn" i]'], profile.linkedinUrl);
-    await fillIfPresent(['input[name*="github" i]', 'input[placeholder*="GitHub" i]'], profile.githubUrl);
-    await fillIfPresent(['textarea[name*="cover" i]', 'textarea[name*="comments" i]'], draftBody);
+    await fillIfPresent("first_name", "First Name", ['input[name*="first_name" i]', 'input[id*="first_name" i]', 'input[placeholder*="First name" i]'], firstName, "profile.fullName");
+    await fillIfPresent("last_name", "Last Name", ['input[name*="last_name" i]', 'input[id*="last_name" i]', 'input[placeholder*="Last name" i]'], lastName, "profile.fullName");
+    await fillIfPresent("full_name", "Full Name", ['input[name="name" i]', 'input[placeholder*="Full name" i]'], profile.fullName, "profile.fullName");
+    await fillIfPresent("email", "Email", ['input[type="email"]', 'input[name*="email" i]'], profile.email, "profile.email");
+    await fillIfPresent("phone", "Phone", ['input[type="tel"]', 'input[name*="phone" i]'], profile.phone, "profile.phone");
+    await fillIfPresent("linkedin", "LinkedIn", ['input[name*="linkedin" i]', 'input[placeholder*="LinkedIn" i]'], profile.linkedinUrl, "profile.linkedinUrl");
+    await fillIfPresent("github", "GitHub", ['input[name*="github" i]', 'input[placeholder*="GitHub" i]'], profile.githubUrl, "profile.githubUrl");
+    await fillIfPresent("cover_note", "Cover Note", ['textarea[name*="cover" i]', 'textarea[name*="comments" i]'], draftBody, "draft.body");
 
     if (profile.resumeFilePath && fs.existsSync(profile.resumeFilePath)) {
       const fileInput = page.locator('input[type="file"]').first();
       if ((await fileInput.count()) > 0) {
         await fileInput.setInputFiles(profile.resumeFilePath).catch(() => {});
+        fieldFills.push({
+          fieldKey: "resume_file",
+          label: "Resume Upload",
+          selector: 'input[type="file"]',
+          inputType: "file",
+          required: true,
+          status: "filled_from_resume",
+          value: profile.resumeFileName,
+          sourcePath: "profile.resumeFilePath",
+        });
       }
     }
 
-    // Leave browser open briefly or let user review & submit custom ATS questions safely.
-    if (hasCaptcha > 0) {
-      return {
-        status: "needs_review",
-        note: "Pre-filled standard fields in Chrome; CAPTCHA/human verification detected — complete review & submit in browser.",
-      };
-    }
+    const draftShot = await captureBrowserScreenshot(page, job.id, "03_draft_filled");
+    if (draftShot) screenshots.push(draftShot);
+
+    const flaggedCount = fieldFills.filter((f) => f.status === "flagged_unknown").length;
+    log.info("ATS draft pre-fill finished (no submit)", { flaggedCount, fields: fieldFills.length }, draftShot ?? undefined);
 
     return {
       status: "needs_review",
-      note: "Opened ATS page in Chrome and pre-filled your profile & resume. Review any custom screening questions and click Submit.",
+      note:
+        flaggedCount > 0
+          ? `Pre-filled draft in Chrome; ${flaggedCount} missing/unknown field(s) flagged for review. Never auto-submitted.`
+          : "Opened ATS page in Chrome and pre-filled your profile & resume (draft only). Review and click Submit manually.",
+      fieldFills,
+      screenshots,
     };
   } catch (err) {
+    const message = err instanceof Error ? err.message : "Browser prefill failed";
+    log.error("Browser prefill failed", { error: message });
     return {
       status: "failed",
-      note: err instanceof Error ? err.message : "Browser prefill failed",
+      note: message,
+      fieldFills,
+      screenshots,
     };
   } finally {
-    // Keep window open for 15s only? No — closing immediately would destroy user's prefilled form,
-    // so if browser opened successfully, detach or close only on failure.
-    // Wait: to avoid orphaned processes in automated runs, close only if failed.
     void browser;
   }
 }
@@ -265,6 +362,7 @@ export async function executeAutoApply(params: {
   const { profile, job, match, settings, overrideRecipient, forceMode } = params;
   const now = new Date().toISOString();
   const existing = getApplicationByJobId(job.id);
+  const cfg = getConfig();
   const mode = forceMode ?? settings.applyMode;
 
   const draft = await draftApplicationMessage({
@@ -281,10 +379,10 @@ export async function executeAutoApply(params: {
   let applyMethod: string = mode;
   let notes = `Match score ${match.score}% (>= ${settings.minScore}% threshold).`;
 
-  if (mode === "dry_run") {
+  if (mode === "dry_run" || (cfg.dryRun && (mode === "email_outreach" || mode === "both"))) {
     status = "queued";
     applyMethod = "dry_run";
-    notes = `Dry-run: matched ${match.score}% (>= ${settings.minScore}%). Tailored application drafted and queued for approval.`;
+    notes = `Dry-run (DRY_RUN=true): matched ${match.score}% (>= ${settings.minScore}%). Tailored application drafted and queued for human review — nothing sent.`;
   } else if (mode === "email_outreach" || (mode === "both" && recipient && settings.smtpUser && settings.smtpPass)) {
     applyMethod = "email";
     if (!recipient) {

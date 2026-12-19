@@ -169,7 +169,6 @@ export default function HomePage() {
           roleQuery,
           where,
           minScore,
-          autoApplyEnabled,
           applyMode,
           tone,
         }),
@@ -181,7 +180,7 @@ export default function HomePage() {
       await loadState();
       setBannerMsg({
         type: "ok",
-        text: `Scanned ${data.summary.scanned} jobs · ${data.summary.eligibleCount} matched ≥ ${data.summary.threshold}% · ${data.summary.autoAppliedCount} auto-processed.`,
+        text: `Scanned ${data.summary.scanned} jobs · ${data.summary.eligibleCount} matched ≥ ${data.summary.threshold}% (saved — review & apply explicitly).`,
       });
     } catch (err) {
       setBannerMsg({
@@ -207,7 +206,6 @@ export default function HomePage() {
           applyUrl: customUrl,
           contactEmail: customEmail,
           descriptionText: customJdText,
-          autoApplyIfEligible: autoApplyEnabled,
         }),
       });
       const data = await res.json();
@@ -217,7 +215,7 @@ export default function HomePage() {
       setCustomJdText("");
       setBannerMsg({
         type: "ok",
-        text: `Custom JD scored ${data.match.score}% (${data.match.eligible ? `≥ ${minScore}% — auto-processed!` : `below ${minScore}% threshold`}).`,
+        text: `Custom JD scored ${data.match.score}% (${data.match.eligible ? `≥ ${minScore}% — saved for review!` : `below ${minScore}% threshold`}).`,
       });
     } catch (err) {
       setBannerMsg({
@@ -241,7 +239,7 @@ export default function HomePage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          jobId,
+          jobIds: [jobId],
           forceMode: mode,
           overrideRecipient: recipient,
         }),
@@ -265,7 +263,7 @@ export default function HomePage() {
 
   const handleMarkApplied = async (jobId: string, subject: string, body: string) => {
     await fetch("/api/apply", {
-      method: "POST",
+      method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         jobId,
@@ -305,15 +303,9 @@ export default function HomePage() {
       {/* Top Navigation */}
       <nav className="max-w-6xl mx-auto px-5 md:px-8 py-5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <span className="flex items-center justify-center w-10 h-10 rounded-2xl bg-neutral-900 text-white font-serif text-2xl">
-            *
-          </span>
           <div>
             <span className="font-serif text-2xl text-neutral-900 block leading-none">
-              The Anti Job Board
-            </span>
-            <span className="text-[11px] font-bold uppercase tracking-wider text-rose-600">
-              Personal Edition · {minScore}%+ Auto-Apply
+              Personal Resume Matcher
             </span>
           </div>
         </div>
@@ -456,11 +448,14 @@ export default function HomePage() {
               >
                 <option value="remote">Remote</option>
                 <option value="anywhere">Anywhere</option>
-                <option value="san francisco">San Francisco</option>
-                <option value="new york">New York</option>
-                <option value="london">London</option>
-                <option value="berlin">Berlin</option>
-                <option value="bangalore">Bangalore</option>
+                <option value="india">India (All Hubs)</option>
+                <option value="bengaluru">Bengaluru / Bangalore</option>
+                <option value="gurugram">Gurugram / Gurgaon</option>
+                <option value="delhi">Delhi NCR / Noida</option>
+                <option value="mumbai">Mumbai</option>
+                <option value="hyderabad">Hyderabad</option>
+                <option value="pune">Pune</option>
+                <option value="chennai">Chennai</option>
               </select>
             </div>
 
@@ -514,15 +509,9 @@ export default function HomePage() {
                   </span>
                 </label>
 
-                <label className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-neutral-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={autoApplyEnabled}
-                    onChange={(e) => setAutoApplyEnabled(e.target.checked)}
-                    className="w-4 h-4 accent-rose-500 rounded"
-                  />
-                  <span>Auto-trigger apply when ≥ {minScore}%</span>
-                </label>
+                <span className="text-xs sm:text-sm font-medium text-neutral-500">
+                  Scan only discovers, scores &amp; saves — apply runs only when you select jobs.
+                </span>
               </div>
 
               <button

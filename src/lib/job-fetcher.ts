@@ -1,4 +1,7 @@
 import crypto from "node:crypto";
+import { fetchHiristJobs } from "./hirist-adapter";
+import { isUsOrEuRestrictedRemote, matchesIndiaLocation } from "./india";
+import { fetchNaukriAlertJobs } from "./naukri-adapter";
 import type { BoardConfig, JobPosting, SourceStats } from "./types";
 
 function stripHtml(html: string): string {
@@ -367,8 +370,39 @@ export async function fetchLiveJobs(params: {
       })
   );
 
-  const results = await Promise.all(tasks);
-  const allJobs = results.flat();
+  // Isolated Naukri job-alert email adapter (IMAP read-only; skips cleanly if unconfigured or fails)
+  const naukriStat = initStat("naukri", "Naukri (Alert Emails)");
+  naukriStat.scannedBoards = 1;
+  tasks.push(
+    fetchNaukriAlertJobs()
+      .then((list) => {
+        naukriStat.fetchedJobs += list.length;
+        return list;
+      })
+      .catch((err) => {
+        naukriStat.error = err instanceof Error ? err.message : "Naukri alert adapter failed";
+        return [];
+      })
+  );
+
+  // Isolated Hirist public listings adapter (skips cleanly if blocked or layout changed)
+  const hiristStat = initStat("hirist", "Hirist");
+  hiristStat.scannedBoards = 1;
+  tasks.push(
+    fetchHiristJobs(roleQuery)
+      .then((list) => {
+        hiristStat.fetchedJobs += list.length;
+        return list;
+      })
+      .catch((err) => {
+        hiristStat.error = err instanceof Error ? err.message : "Hirist adapter failed";
+        return [];
+      })
+  );
+
+  // Promise.allSettled guarantees one broken source (e.g. Naukri/Hirist) never stops the rest.
+  const settled = await Promise.allSettled(tasks);
+  const allJobs = settled.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
 
   // Pre-filter gently to relevant roles/locations when we have many results, keeping all strong title hits
   const queryTerms = [
@@ -390,9 +424,14 @@ export async function fetchLiveJobs(params: {
         if (titleLower.includes(term)) relevance += 3;
         else if (job.descriptionText.toLowerCase().includes(term)) relevance += 1;
       }
-      if (whereLower === "remote" && job.remote) relevance += 2;
-      else if (whereLower !== "anywhere" && whereLower && job.location.toLowerCase().includes(whereLower)) {
+      if (matchesIndiaLocation(job.location, job.remote, whereLower)) {
         relevance += 2;
+      }
+      if (
+        (whereLower === "india" || whereLower === "bengaluru" || whereLower === "bangalore" || whereLower === "gurugram" || whereLower === "gurgaon" || whereLower === "delhi" || whereLower === "mumbai" || whereLower === "hyderabad" || whereLower === "pune" || whereLower === "chennai") &&
+        isUsOrEuRestrictedRemote(job.location, job.descriptionText)
+      ) {
+        relevance -= 3;
       }
       return { job, relevance };
     })

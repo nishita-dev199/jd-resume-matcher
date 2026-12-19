@@ -4,6 +4,8 @@ export type JobSource =
   | "ashby"
   | "remotive"
   | "arbeitnow"
+  | "naukri"
+  | "hirist"
   | "manual";
 
 export type ApplyMode =
@@ -142,3 +144,28 @@ export interface SourceStats {
   fetchedJobs: number;
   error?: string;
 }
+
+export type FieldFillStatus =
+  | "filled_from_profile"
+  | "filled_from_resume"
+  | "flagged_unknown"
+  | "provided_by_human"
+  | "skipped_optional";
+
+export interface FieldFill {
+  fieldKey: string;
+  label: string;
+  selector: string;
+  inputType: string;
+  required: boolean;
+  status: FieldFillStatus;
+  value: string | null;
+  sourcePath: string | null;
+  reason?: string;
+}
+
+export type BrowserChallengeType =
+  | "none"
+  | "captcha"
+  | "otp"
+  | "login_required";

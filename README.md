@@ -1,22 +1,51 @@
-# AntiJob Personal — Resume Matcher & 80%+ Auto-Apply
+# Personal Job-Application Assistant (India + Remote)
 
-A personal, local-first job search autopilot inspired by The Anti Job Board:
+A personal, local-first job-search and application assistant built with **Next.js (React + TypeScript)**, **Node.js**, **Playwright**, and local **SQLite** (`data/antijob.db`).
 
-1. **Resume Parser**: Upload a PDF/TXT/MD resume or paste text. Extracts contact links, skills, experience, and inferred target roles into a local SQLite database (`data/antijob.db`).
-2. **Live Job Board Aggregation**: Fetches live startup & remote postings with full JDs from public **Greenhouse**, **Ashby**, **Lever**, **Remotive**, and **Arbeitnow** APIs.
-3. **JD-to-Resume Match Scorer (0–100%)**: Scores every job on skills overlap (`45%`), role alignment (`20%`), keyword/domain match (`20%`), experience fit (`10%`), and location (`5%`), with optional **Gemini** or **OpenAI** semantic blending.
-4. **80%+ Auto-Apply Engine**: Any job scoring `>= 80%` (configurable) gets a tailored cold email / cover note and automatically executes according to your chosen mode:
-   - **Dry Run**: Drafts and queues eligible applications for 1-click review.
-   - **Email Outreach**: Sends the tailored email + attached PDF resume via SMTP / Gmail App Password when a hiring email is available.
-   - **Chrome ATS Pre-fill**: Opens the ATS posting in Chrome via `playwright-core`, pre-fills standard fields and uploads your resume PDF, and pauses cleanly for human review/CAPTCHA.
+Everything lives in one clean structure (`src/app`, `src/components`, `src/lib`) with no duplicate layers.
+
+---
+
+## Folder Structure
+
+```text
+src/
+├── app/                     # Next.js App Router React UI & API routes
+│   ├── page.tsx             # Dashboard & India/Remote location filter
+│   └── api/                 # Backend route handlers (resume, hunt/scan, apply, state, settings, custom JD)
+├── components/              # React review UI components (ProfilePanel, JobCard, DraftModal, SettingsModal)
+└── lib/                     # Single source of truth for pipeline logic & safety rules
+    ├── types.ts             # Shared types (CandidateProfile, AppSettings, JobPosting, ApplicationRecord, FieldFill, BrowserChallengeType)
+    ├── config.ts            # Env-only config (DRY_RUN=true default)
+    ├── logger.ts            # Structured JSONL logger (data/logs/) with automatic secret redaction
+    ├── india.ts             # India city aliases (bengaluru/bangalore, gurugram/gurgaon, delhi/ncr/noida, etc.) + US/EU-only remote filter
+    ├── db.ts                # Local SQLite database & default boards/settings
+    ├── resume-parser.ts     # Stage 1: PDF/TXT/MD resume extraction -> CandidateProfile
+    ├── job-fetcher.ts       # Stage 2: Public Greenhouse, Ashby, Lever, Remotive & Arbeitnow fetchers + India alias pre-filter
+    ├── matcher.ts           # Stage 3: JD-to-resume match scorer (0-100%) with India-aware location scoring
+    ├── skills-taxonomy.ts   # Skill extraction taxonomy & role templates
+    └── apply-engine.ts      # Stages 4-7: Grounded draft email, DRY_RUN guard, Playwright draft pre-fill, FieldFill[] flagging, CAPTCHA/OTP/login pause, screenshots
+```
+
+---
+
+## Built-in Safety Rules
+
+1. **Default `DRY_RUN=true`** (`src/lib/config.ts` & `src/lib/apply-engine.ts`): No external email is sent while `DRY_RUN=true`, and browser mode never clicks Submit.
+2. **No fabrication** (`src/lib/apply-engine.ts`): LLM prompts include a strict anti-fabrication rule forbidding invented skills, years of experience, CTC, notice period, or employers.
+3. **Unknown/missing form fields flagged, never guessed** (`FieldFill` with `status: "flagged_unknown"`).
+4. **Never bypass CAPTCHAs, OTPs, or logins**: Playwright detects all three, saves a screenshot to `data/screenshots/`, logs a warning, and pauses for human control.
+5. **Secrets in `.env.local` only**: Credentials are read from environment variables and redacted automatically by `src/lib/logger.ts`.
+6. **Full step logging & browser screenshots**: JSONL logs in `data/logs/pipeline-YYYY-MM-DD.jsonl` and PNG screenshots in `data/screenshots/`.
+
+---
 
 ## Quick Start
 
 ```bash
 npm install
+cp .env.example .env.local
 npm run dev
 ```
 
 Open `http://localhost:3000`.
-
-Optional configuration can be set in `.env.local` (see `.env.example`) or directly in the **Settings** modal inside the app.

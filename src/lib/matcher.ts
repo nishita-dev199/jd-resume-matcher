@@ -1,3 +1,4 @@
+import { isUsOrEuRestrictedRemote, matchesIndiaLocation } from "./india";
 import type { CandidateProfile, JobPosting, MatchResult } from "./types";
 import { extractSkillsFromText } from "./skills-taxonomy";
 
@@ -101,17 +102,19 @@ export function scoreJobDeterministically(params: {
     experienceScore = 4;
   }
 
-  // 5. Location / remote fit (0..5)
+  // 5. Location / remote fit (0..5) — India alias-aware
   const whereLower = where.trim().toLowerCase();
   let locationScore = 3;
   if (whereLower === "anywhere") {
     locationScore = 5;
   } else if (whereLower === "remote") {
     locationScore = job.remote ? 5 : 1;
-  } else if (whereLower && job.location.toLowerCase().includes(whereLower)) {
+  } else if (matchesIndiaLocation(job.location, job.remote, whereLower)) {
     locationScore = 5;
-  } else if (job.remote) {
+  } else if (job.remote && !isUsOrEuRestrictedRemote(job.location, job.descriptionText)) {
     locationScore = 4;
+  } else if (isUsOrEuRestrictedRemote(job.location, job.descriptionText)) {
+    locationScore = 0;
   }
 
   const totalScore = Math.max(

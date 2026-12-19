@@ -8,9 +8,12 @@ import {
 } from "@/lib/db";
 import { fetchLiveJobs } from "@/lib/job-fetcher";
 import { scoreJobWithOptionalLLM } from "@/lib/matcher";
-import { executeAutoApply } from "@/lib/apply-engine";
-import type { AppSettings, ApplicationRecord, MatchedJob } from "@/lib/types";
+import type { AppSettings, MatchedJob } from "@/lib/types";
 
+/**
+ * Scan ONLY discovers, scores, and saves jobs.
+ * Applying never runs here — it requires an explicit POST /api/apply with { jobIds: string[] }.
+ */
 export async function POST(req: Request) {
   try {
     const profile = getActiveProfile();
@@ -27,7 +30,6 @@ export async function POST(req: Request) {
       ...(body.keywords !== undefined ? { keywords: body.keywords } : {}),
       ...(body.where !== undefined ? { where: body.where } : {}),
       ...(body.minScore !== undefined ? { minScore: Number(body.minScore) } : {}),
-      ...(body.autoApplyEnabled !== undefined ? { autoApplyEnabled: Boolean(body.autoApplyEnabled) } : {}),
       ...(body.applyMode !== undefined ? { applyMode: body.applyMode } : {}),
       ...(body.tone !== undefined ? { tone: body.tone } : {}),
     });
@@ -61,22 +63,6 @@ export async function POST(req: Request) {
     upsertMatchedJobs(scoredPairs);
 
     const eligiblePairs = scoredPairs.filter((p) => p.match.eligible);
-    const autoApplied: ApplicationRecord[] = [];
-
-    if (settings.autoApplyEnabled) {
-      const toApply = eligiblePairs.slice(0, settings.maxAutoApplyPerRun);
-      for (const { job, match } of toApply) {
-        const existing = getApplicationByJobId(job.id);
-        if (existing && existing.status === "applied") continue;
-        const app = await executeAutoApply({
-          profile,
-          job,
-          match,
-          settings,
-        });
-        autoApplied.push(app);
-      }
-    }
 
     const enriched: MatchedJob[] = scoredPairs.map(({ job, match }) => ({
       ...job,
@@ -87,12 +73,10 @@ export async function POST(req: Request) {
     return NextResponse.json({
       stats,
       jobs: enriched,
-      autoApplied,
       summary: {
         scanned: jobs.length,
         eligibleCount: eligiblePairs.length,
         threshold: settings.minScore,
-        autoAppliedCount: autoApplied.length,
       },
     });
   } catch (err) {

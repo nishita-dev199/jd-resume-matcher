@@ -14,16 +14,35 @@ const DATA_DIR = path.join(process.cwd(), "data");
 const RESUME_DIR = path.join(DATA_DIR, "resumes");
 const DB_PATH = path.join(DATA_DIR, "antijob.db");
 
+/**
+ * Seed list of Greenhouse, Lever, and Ashby boards including companies hiring in
+ * Bengaluru / India as well as global remote-friendly engineering teams.
+ * You can add/remove slugs anytime in Settings if a company moves its ATS board.
+ */
 export const DEFAULT_BOARDS: BoardConfig[] = [
-  { provider: "greenhouse", slug: "flex", name: "Flex" },
-  { provider: "greenhouse", slug: "vercel", name: "Vercel" },
-  { provider: "greenhouse", slug: "figma", name: "Figma" },
+  // India / Bengaluru-hiring Greenhouse boards
+  { provider: "greenhouse", slug: "ethoslife", name: "Ethos Life" },
+  { provider: "greenhouse", slug: "6sense", name: "6sense" },
+  { provider: "greenhouse", slug: "smartsheet", name: "Smartsheet" },
+  { provider: "greenhouse", slug: "couchbase", name: "Couchbase" },
+  { provider: "greenhouse", slug: "enterpret", name: "Enterpret" },
+  { provider: "greenhouse", slug: "project44", name: "project44" },
+  { provider: "greenhouse", slug: "miq", name: "MiQ" },
   { provider: "greenhouse", slug: "stripe", name: "Stripe" },
-  { provider: "greenhouse", slug: "anthropic", name: "Anthropic" },
+  { provider: "greenhouse", slug: "figma", name: "Figma" },
+  { provider: "greenhouse", slug: "vercel", name: "Vercel" },
+  // India / Bengaluru-hiring Ashby boards
+  { provider: "ashby", slug: "aiprise", name: "AiPrise" },
+  { provider: "ashby", slug: "avoca", name: "Avoca" },
+  { provider: "ashby", slug: "smallest", name: "Smallest.ai" },
+  { provider: "ashby", slug: "headout", name: "Headout" },
+  { provider: "ashby", slug: "commure", name: "Commure" },
   { provider: "ashby", slug: "linear", name: "Linear" },
-  { provider: "ashby", slug: "ramp", name: "Ramp" },
   { provider: "ashby", slug: "notion", name: "Notion" },
-  { provider: "ashby", slug: "perplexity", name: "Perplexity" },
+  // India / Bengaluru-hiring Lever boards
+  { provider: "lever", slug: "kong", name: "Kong" },
+  { provider: "lever", slug: "hevodata", name: "Hevo Data" },
+  { provider: "lever", slug: "zscaler", name: "Zscaler" },
   { provider: "lever", slug: "plaid", name: "Plaid" },
 ];
 
@@ -32,7 +51,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   keywords: ["software engineer", "full stack", "backend", "frontend", "ai"],
   where: "remote",
   minScore: 80,
-  autoApplyEnabled: true,
+  autoApplyEnabled: false,
   maxAutoApplyPerRun: 5,
   applyMode: "dry_run",
   tone: "confident",
